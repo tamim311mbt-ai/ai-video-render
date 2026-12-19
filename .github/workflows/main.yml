@@ -1,0 +1,1541 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import {
+  AbsoluteFill,
+  Audio,
+  Easing,
+  interpolate,
+  interpolateColors,
+  spring,
+  useCurrentFrame,
+  useVideoConfig,
+} from 'remotion';
+import { ThreeCanvas } from '@remotion/three';
+import * as THREE from 'three';
+
+const FONT_STACK =
+  "'Hind Siliguri', 'Noto Sans Bengali', 'Nirmala UI', 'Bangla Sangam MN', system-ui, -apple-system, sans-serif";
+
+const MONO_STACK =
+  "'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+type SceneSegment = {
+  id: number;
+  startSec: number;
+  endSec: number;
+  headline: string;
+  subBadge: string;
+  voiceover: string;
+};
+
+const SCENES: SceneSegment[] = [
+  {
+    id: 1,
+    startSec: 0,
+    endSec: 7,
+    headline: 'IDM-এর ট্রায়াল শেষ? আর টাকা নয়!',
+    subBadge: 'হুক • ফ্রি বিকল্প',
+    voiceover:
+      'আবারও IDM-এর ট্রায়াল শেষ হওয়ার পপ-আপ দেখে বিরক্ত? ক্র্যাক খোঁজার ঝুঁকি না নিয়ে এবার পরিচয় হোন একদম ফ্রি বিকল্প Download Craft-এর সাথে!',
+  },
+  {
+    id: 2,
+    startSec: 7,
+    endSec: 20,
+    headline: '১০০% ফ্রি ও ওপেন-সোর্স (MIT) | Rust ইঞ্জিন',
+    subBadge: '৩২x ডাইনামিক কানেকশন • সেফ রিজিউম',
+    voiceover:
+      'এটি সম্পূর্ণ ফ্রি ও ওপেন-সোর্স। Rust দিয়ে তৈরি হওয়ায় এটি খুব হালকা ও দ্রুত চলে। ডাইনামিক সেগমেন্টেশনে সর্বোচ্চ ৩২টি কানেকশন কাজ করে, আর মাঝপথে নেট বা পিসি বন্ধ হলেও নিরাপদে রিজিউম হয়।',
+  },
+  {
+    id: 3,
+    startSec: 20,
+    endSec: 38,
+    headline: 'YouTube + ১,০০০+ সাইট | বিল্ট-ইন টরেন্ট | লাইভ স্ট্রিম',
+    subBadge: 'অল-ইন-ওয়ান পাওয়ারহাউস',
+    voiceover:
+      'যে ফিচার IDM-এ নেই, এখানে তা বিল্ট-ইন! আলাদা অ্যাপ ছাড়াই টরেন্ট আর ম্যাগনেট লিংক ডাউনলোড করা যায়। সাথে আছে YouTube-সহ ১,০০০-এর বেশি সাইটের সাপোর্ট, এমনকি লাইভ স্ট্রিম রেকর্ডিংও।',
+  },
+  {
+    id: 4,
+    startSec: 38,
+    endSec: 50,
+    headline: '৩টি লেআউট • ডার্ক ও লাইট মোড',
+    subBadge: 'Craft • Classic • Petal + এক্সটেনশন',
+    voiceover:
+      'পছন্দমতো Craft, Classic বা Petal লেআউট বেছে নিতে পারবেন। আর এর ব্রাউজার এক্সটেনশন তো মূল অ্যাপ ছাড়াও একা কাজ করতে পারে।',
+  },
+  {
+    id: 5,
+    startSec: 50,
+    endSec: 60,
+    headline: 'সার্চ করুন: hungry-detective/downloadcraft',
+    subBadge: 'বিজ্ঞাপন ও সাবস্ক্রিপশন-মুক্ত',
+    voiceover:
+      'বিজ্ঞাপন নেই, সাবস্ক্রিপশনের ঝামেলাও নেই। আজই GitHub থেকে নামিয়ে পরীক্ষা করে দেখুন, আর ভিডিওটি সেভ করে রাখুন পরের বার কাজে লাগবে!',
+  },
+];
+
+/**
+ * Generates a lightweight, fast-paced 128 BPM procedural tech beat loop as an in-memory WAV data URI.
+ * Zero external files or URLs required.
+ */
+function createTechBeatDataUri(): string {
+  const sampleRate = 22050;
+  const bpm = 128;
+  const beatDuration = 60 / bpm;
+  const totalBeats = 8; // 2 bars loop
+  const durationSec = beatDuration * totalBeats;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const pcm = new Int16Array(numSamples);
+
+  const arpNotes = [220, 261.63, 329.63, 392.0, 440, 392.0, 329.63, 293.66];
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const beatPos = (t / beatDuration) % 1;
+    const sixteenthIndex = Math.floor((t / (beatDuration / 4)) % 32);
+    const sixteenthPos = (t / (beatDuration / 4)) % 1;
+
+    // Punchy tech kick on every quarter beat
+    const kickEnv = Math.exp(-beatPos * 18);
+    const kickFreq = 46 + 110 * Math.exp(-beatPos * 28);
+    const kick = Math.sin(2 * Math.PI * kickFreq * (beatPos * beatDuration)) * kickEnv * 0.55;
+
+    // Crisp off-beat hi-hat on 8th / 16th subdivisions
+    const hatAccent = sixteenthIndex % 4 === 2 ? 0.35 : sixteenthIndex % 2 === 1 ? 0.16 : 0.05;
+    const hatNoise = Math.sin(i * 12.9898) * Math.cos(i * 78.233);
+    const hatEnv = Math.exp(-sixteenthPos * 26);
+    const hihat = hatNoise * hatEnv * hatAccent;
+
+    // Snappy snare/clap on beats 2, 4, 6, 8
+    const beatIndex = Math.floor(t / beatDuration);
+    let clap = 0;
+    if (beatIndex % 2 === 1) {
+      const clapEnv = Math.exp(-beatPos * 20);
+      clap =
+        (Math.sin(2 * Math.PI * 195 * t) * 0.4 + Math.sin(i * 45.123) * 0.6) *
+        clapEnv *
+        0.24;
+    }
+
+    // Light plucky tech arpeggio
+    const noteFreq = arpNotes[sixteenthIndex % arpNotes.length];
+    const arpEnv = Math.exp(-sixteenthPos * 9);
+    const arp =
+      (Math.sin(2 * Math.PI * noteFreq * t) * 0.7 +
+        Math.sin(2 * Math.PI * noteFreq * 2 * t) * 0.25) *
+      arpEnv *
+      0.16;
+
+    // Subtle sub bass pulse
+    const bassFreq = sixteenthIndex < 16 ? 55 : 65.41;
+    const bass = Math.sin(2 * Math.PI * bassFreq * t) * Math.exp(-sixteenthPos * 4) * 0.22;
+
+    const mixed = Math.max(-0.95, Math.min(0.95, kick + hihat + clap + arp + bass));
+    pcm[i] = Math.round(mixed * 32767);
+  }
+
+  const dataSize = pcm.length * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeString = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < pcm.length; i++) {
+    view.setInt16(44 + i * 2, pcm[i], true);
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+
+  if (typeof btoa === 'function') {
+    return `data:audio/wav;base64,${btoa(binary)}`;
+  }
+  return '';
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function paintScreenTexture(
+  canvas: HTMLCanvasElement,
+  sec: number,
+  fps: number,
+  frame: number
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Scene 1: 0 - 7s (IDM Trial Expired -> Red X -> Dark Mode Download Craft)
+  if (sec < 7) {
+    const morph = interpolate(sec, [3.1, 3.9], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+
+    // Desktop wallpaper
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, morph < 0.5 ? '#1e293b' : '#090e1a');
+    bgGrad.addColorStop(1, morph < 0.5 ? '#0f172a' : '#0b162c');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    if (morph < 0.55) {
+      // Classic grey/blue Windows-like IDM Trial Expired dialog
+      ctx.fillStyle = '#e2e8f0';
+      drawRoundedRect(ctx, 110, 140, W - 220, H - 280, 16);
+      ctx.fill();
+
+      // Title bar
+      ctx.fillStyle = '#1d4ed8';
+      drawRoundedRect(ctx, 110, 140, W - 220, 54, 16);
+      ctx.fill();
+      ctx.fillRect(110, 166, W - 220, 28);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 22px system-ui, sans-serif';
+      ctx.fillText('Internet Download Manager', 136, 175);
+
+      // Warning icon
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(190, 235);
+      ctx.lineTo(232, 308);
+      ctx.lineTo(148, 308);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 42px system-ui, sans-serif';
+      ctx.fillText('!', 182, 298);
+
+      // Text
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 28px system-ui, sans-serif';
+      ctx.fillText('30-Day Trial Period Has Expired!', 260, 265);
+      ctx.fillStyle = '#334155';
+      ctx.font = '21px system-ui, sans-serif';
+      ctx.fillText('IDM trial has ended. Register serial number', 260, 304);
+      ctx.fillText('or purchase a license for $24.95 to continue.', 260, 334);
+
+      // Buttons
+      ctx.fillStyle = '#cbd5e1';
+      drawRoundedRect(ctx, 250, 390, 210, 52, 8);
+      ctx.fill();
+      ctx.fillStyle = '#2563eb';
+      drawRoundedRect(ctx, 490, 390, 240, 52, 8);
+      ctx.fill();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      ctx.fillText('Cancel', 318, 423);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('Buy License ($24.95)', 512, 423);
+
+      // Red Cross Stamp animation at 2.4s - 3.3s
+      const xProgress = interpolate(sec, [2.3, 2.75], [0, 1], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      });
+      if (xProgress > 0) {
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        const sc = 1.6 - 0.6 * xProgress;
+        ctx.scale(sc, sc);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 34;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-170, -140);
+        ctx.lineTo(170, 140);
+        ctx.moveTo(170, -140);
+        ctx.lineTo(-170, 140);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else {
+      // Sleek Dark Mode Download Craft App
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, 36, 34, W - 72, H - 68, 22);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Sidebar
+      ctx.fillStyle = '#0b1120';
+      drawRoundedRect(ctx, 44, 42, 200, H - 84, 16);
+      ctx.fill();
+
+      ctx.fillStyle = '#22d3ee';
+      ctx.font = 'bold 24px system-ui, sans-serif';
+      ctx.fillText('Download Craft', 64, 92);
+
+      const navItems = ['All Downloads', 'Torrents (P2P)', 'Live Streams', 'YouTube / Media', 'Themes'];
+      navItems.forEach((item, idx) => {
+        if (idx === 0) {
+          ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+          drawRoundedRect(ctx, 56, 125 + idx * 54, 176, 42, 10);
+          ctx.fill();
+        }
+        ctx.fillStyle = idx === 0 ? '#38bdf8' : '#94a3b8';
+        ctx.font = idx === 0 ? 'bold 18px system-ui, sans-serif' : '17px system-ui, sans-serif';
+        ctx.fillText(item, 72, 152 + idx * 54);
+      });
+
+      // Header bar
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText('Active Queue — Rust Engine v2.4', 274, 92);
+
+      ctx.fillStyle = '#10b981';
+      drawRoundedRect(ctx, W - 250, 62, 180, 40, 20);
+      ctx.fill();
+      ctx.fillStyle = '#052e16';
+      ctx.font = 'bold 17px system-ui, sans-serif';
+      ctx.fillText('100% FREE • MIT', W - 228, 88);
+
+      // Download cards
+      const rows = [
+        { name: 'Fedora-Workstation-41.iso', speed: '118.4 MB/s', pct: 0.84, color: '#22d3ee' },
+        { name: '4K_HDR_Documentary.mp4', speed: '64.2 MB/s', pct: 0.62, color: '#818cf8' },
+        { name: 'Blender-4.3-Source.tar.xz', speed: '48.9 MB/s', pct: 0.95, color: '#34d399' },
+      ];
+      rows.forEach((r, idx) => {
+        const ry = 136 + idx * 124;
+        ctx.fillStyle = '#1e293b';
+        drawRoundedRect(ctx, 274, ry, W - 338, 104, 16);
+        ctx.fill();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 21px system-ui, sans-serif';
+        ctx.fillText(r.name, 298, ry + 38);
+
+        ctx.fillStyle = r.color;
+        ctx.font = 'bold 20px monospace';
+        ctx.fillText(r.speed, W - 210, ry + 38);
+
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, 298, ry + 58, W - 386, 22, 11);
+        ctx.fill();
+
+        const animPct = Math.min(1, r.pct + ((sec - 3.9) * 0.05));
+        ctx.fillStyle = r.color;
+        drawRoundedRect(ctx, 298, ry + 58, (W - 386) * animPct, 22, 11);
+        ctx.fill();
+      });
+    }
+    return;
+  }
+
+  // Scene 2: 7 - 20s (GitHub Repo Scroll -> 32-Connection Bar Dashboard)
+  if (sec < 20) {
+    if (sec < 11.5) {
+      // GitHub Repo Scroll
+      ctx.fillStyle = '#0d1117';
+      ctx.fillRect(0, 0, W, H);
+
+      // Top nav
+      ctx.fillStyle = '#161b22';
+      ctx.fillRect(0, 0, W, 86);
+      ctx.fillStyle = '#f0f6fc';
+      ctx.font = 'bold 26px monospace';
+      ctx.fillText('github.com / hungry-detective / downloadcraft', 44, 52);
+
+      // Scroll offset
+      const scrollY = interpolate(sec, [7.2, 11.3], [0, 340], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      });
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 86, W, H - 86);
+      ctx.clip();
+      ctx.translate(0, -scrollY);
+
+      // Badges
+      ctx.fillStyle = '#238636';
+      drawRoundedRect(ctx, 48, 116, 175, 42, 21);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 19px system-ui, sans-serif';
+      ctx.fillText('MIT License', 80, 143);
+
+      ctx.fillStyle = '#ea580c';
+      drawRoundedRect(ctx, 240, 116, 185, 42, 21);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('Rust 94.6%', 278, 143);
+
+      ctx.fillStyle = '#1f2937';
+      drawRoundedRect(ctx, 444, 116, 195, 42, 21);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.fillText('★ Open Source', 474, 143);
+
+      // File tree
+      const files = [
+        'crates/craft-engine   [Rust 32-segment core]',
+        'crates/craft-torrent  [Built-in BitTorrent & Magnet]',
+        'crates/craft-stream   [HLS / DASH live recorder]',
+        'extension/            [Standalone Browser Addon]',
+        'README.md             [Zero Ads • Cross-platform]',
+      ];
+      ctx.fillStyle = '#161b22';
+      drawRoundedRect(ctx, 48, 186, W - 96, 260, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#30363d';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      files.forEach((f, idx) => {
+        ctx.fillStyle = '#c9d1d9';
+        ctx.font = '21px monospace';
+        ctx.fillText(f, 76, 232 + idx * 46);
+      });
+
+      // README section below
+      ctx.fillStyle = '#161b22';
+      drawRoundedRect(ctx, 48, 470, W - 96, 360, 14);
+      ctx.fill();
+      ctx.fillStyle = '#58a6ff';
+      ctx.font = 'bold 30px system-ui, sans-serif';
+      ctx.fillText('# Download Craft — Next-Gen Rust Downloader', 76, 526);
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '22px system-ui, sans-serif';
+      ctx.fillText('• Dynamic Segmentation up to 32 concurrent threads', 76, 578);
+      ctx.fillText('• Crash-proof & Power-loss Safe Resume checkpoints', 76, 618);
+      ctx.fillText('• Built-in Torrent, Magnet, YouTube & 1,000+ sites', 76, 658);
+      ctx.fillText('• Craft, Classic & Petal themes in Dark & Light modes', 76, 698);
+
+      ctx.restore();
+    } else {
+      // 32-Connection Bar Screen Recording
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, 30, 30, W - 60, H - 60, 20);
+      ctx.fill();
+
+      const isNetPause = sec > 16.0 && sec < 17.5;
+      const resumeFlash = sec >= 17.5 && sec < 18.8;
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText('ubuntu-24.04.1-desktop-amd64.iso  (5.82 GB)', 64, 84);
+
+      ctx.fillStyle = isNetPause ? '#f59e0b' : '#22d3ee';
+      ctx.font = 'bold 28px monospace';
+      const speedVal = isNetPause ? '0.0 MB/s (PAUSED)' : '148.4 MB/s • 32 Threads';
+      ctx.fillText(speedVal, 64, 128);
+
+      if (resumeFlash) {
+        ctx.fillStyle = '#10b981';
+        drawRoundedRect(ctx, W - 320, 62, 250, 46, 23);
+        ctx.fill();
+        ctx.fillStyle = '#022c22';
+        ctx.font = 'bold 20px system-ui, sans-serif';
+        ctx.fillText('SAFE RESUME ✓', W - 275, 92);
+      }
+
+      // 32 connection bars in 4 columns x 8 rows
+      const cols = 4;
+      const rows = 8;
+      const barW = (W - 168) / cols;
+      const barH = 34;
+
+      const baseProg = interpolate(sec, [11.5, 16.0, 17.5, 19.9], [0.06, 0.68, 0.68, 0.99], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      });
+
+      for (let i = 0; i < 32; i++) {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const bx = 64 + col * (barW + 14);
+        const by = 166 + row * (barH + 12);
+
+        const segSeed = ((i * 37) % 19) / 100;
+        const segProg = Math.min(1, Math.max(0.05, baseProg + (segSeed - 0.08)));
+
+        ctx.fillStyle = '#1e293b';
+        drawRoundedRect(ctx, bx, by, barW, barH, 8);
+        ctx.fill();
+
+        const barColor = isNetPause
+          ? '#f59e0b'
+          : i % 3 === 0
+            ? '#22d3ee'
+            : i % 3 === 1
+              ? '#38bdf8'
+              : '#818cf8';
+        ctx.fillStyle = barColor;
+        drawRoundedRect(ctx, bx, by, barW * segProg, barH, 8);
+        ctx.fill();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 14px monospace';
+        ctx.fillText(`#${String(i + 1).padStart(2, '0')}  ${Math.round(segProg * 100)}%`, bx + 10, by + 22);
+      }
+    }
+    return;
+  }
+
+  // Scene 3: 20 - 38s (3 Fast Cuts: YouTube, Torrent/Magnet, Live HLS/DASH)
+  if (sec < 38) {
+    if (sec < 26) {
+      // Cut 1: YouTube video + Download button
+      ctx.fillStyle = '#0f0f0f';
+      ctx.fillRect(0, 0, W, H);
+
+      // Video Player Box
+      const vidGrad = ctx.createLinearGradient(54, 54, W - 260, 420);
+      vidGrad.addColorStop(0, '#1e1b4b');
+      vidGrad.addColorStop(0.5, '#0f172a');
+      vidGrad.addColorStop(1, '#312e81');
+      ctx.fillStyle = vidGrad;
+      drawRoundedRect(ctx, 54, 54, W - 108, 360, 20);
+      ctx.fill();
+
+      // Play triangle
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.moveTo(W / 2 - 26, 195);
+      ctx.lineTo(W / 2 + 44, 235);
+      ctx.lineTo(W / 2 - 26, 275);
+      ctx.closePath();
+      ctx.fill();
+
+      // Video title
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText('4K 60FPS Tech Review — Ultra Crisp Video', 58, 456);
+
+      // Glowing Download Craft Button beside video
+      const pulse = 0.5 + 0.5 * Math.sin(frame * 0.35);
+      ctx.fillStyle = pulse > 0.5 ? '#22d3ee' : '#06b6d4';
+      drawRoundedRect(ctx, 58, 480, 420, 64, 32);
+      ctx.fill();
+      ctx.fillStyle = '#042f2e';
+      ctx.font = 'bold 23px system-ui, sans-serif';
+      ctx.fillText('⬇ Download with Craft (4K / MP3)', 84, 520);
+
+      // Supported sites chip
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, 500, 480, 460, 64, 32);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 22px system-ui, sans-serif';
+      ctx.fillText('YouTube + 1,000+ Supported Sites', 536, 520);
+    } else if (sec < 32) {
+      // Cut 2: Magnet Link & .torrent file
+      ctx.fillStyle = '#0b1120';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, 48, 46, W - 96, 120, 18);
+      ctx.fill();
+      ctx.fillStyle = '#f97316';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText('magnet:?xt=urn:btih:8A9F4D2E...&dn=Linux_Distro.iso', 76, 98);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '19px system-ui, sans-serif';
+      ctx.fillText('+ Drop .torrent file directly into Download Craft', 76, 138);
+
+      // Built-in Torrent swarm stats
+      const swarmPct = interpolate(sec, [26.2, 31.8], [0.22, 0.96], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      });
+
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, 48, 194, W - 96, 340, 20);
+      ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText('Built-in BitTorrent Engine (No External Client Needed)', 78, 246);
+
+      ctx.fillStyle = '#34d399';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText(`Seeds: 412   Peers: 89   Speed: 84.5 MB/s`, 78, 298);
+
+      // Progress bar
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, 78, 336, W - 156, 38, 19);
+      ctx.fill();
+      ctx.fillStyle = '#f97316';
+      drawRoundedRect(ctx, 78, 336, (W - 156) * swarmPct, 38, 19);
+      ctx.fill();
+
+      // Piece map blocks
+      for (let b = 0; b < 24; b++) {
+        const filled = b / 24 < swarmPct;
+        ctx.fillStyle = filled ? '#22d3ee' : '#1e293b';
+        drawRoundedRect(ctx, 78 + b * 36, 412, 28, 64, 6);
+        ctx.fill();
+      }
+    } else {
+      // Cut 3: Live HLS / DASH Stream Recording
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#111827';
+      drawRoundedRect(ctx, 44, 44, W - 88, H - 88, 22);
+      ctx.fill();
+
+      // Live REC badge
+      const blink = Math.floor(frame / (fps * 0.4)) % 2 === 0;
+      ctx.fillStyle = '#dc2626';
+      drawRoundedRect(ctx, 76, 76, 190, 48, 24);
+      ctx.fill();
+      if (blink) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(106, 100, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 21px monospace';
+      ctx.fillText('LIVE REC', 128, 108);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText('HLS (.m3u8) / DASH (.mpd) Stream Capture', 292, 108);
+
+      // Animated audio/video waveform bars
+      for (let k = 0; k < 28; k++) {
+        const h = 40 + 130 * Math.abs(Math.sin(frame * 0.25 + k * 0.45));
+        ctx.fillStyle = k % 2 === 0 ? '#22d3ee' : '#a855f7';
+        drawRoundedRect(ctx, 78 + k * 31, 320 - h / 2, 20, h, 8);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#10b981';
+      ctx.font = 'bold 22px monospace';
+      const recBytes = Math.round((sec - 32) * 142);
+      ctx.fillText(`Muxing live segments -> stream_capture.mp4 (${recBytes} MB)`, 78, 500);
+    }
+    return;
+  }
+
+  // Scene 4: 38 - 50s (Craft, Classic, Petal Layouts in Dark/Light Mode + Browser Extension)
+  if (sec < 50) {
+    if (sec < 45.5) {
+      const localSec = sec - 38;
+      const layoutIdx = localSec < 2.5 ? 0 : localSec < 5.0 ? 1 : 2;
+      const layouts = ['Craft Layout', 'Classic Layout', 'Petal Layout'];
+      const isLight = Math.floor(localSec / 1.25) % 2 === 1;
+
+      ctx.fillStyle = isLight ? '#f8fafc' : '#0b1120';
+      ctx.fillRect(0, 0, W, H);
+
+      // Header
+      ctx.fillStyle = isLight ? '#e2e8f0' : '#1e293b';
+      drawRoundedRect(ctx, 40, 36, W - 80, 72, 16);
+      ctx.fill();
+
+      ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText(
+        `Theme: ${layouts[layoutIdx]}  •  ${isLight ? '☀ Light Mode' : '🌙 Dark Mode'}`,
+        68,
+        82
+      );
+
+      // Render layout preview distinctly
+      const accent = layoutIdx === 0 ? '#06b6d4' : layoutIdx === 1 ? '#2563eb' : '#ec4899';
+      const cardBg = isLight ? '#ffffff' : '#111827';
+      const textCol = isLight ? '#0f172a' : '#f1f5f9';
+
+      if (layoutIdx === 0) {
+        // Craft Bento Grid
+        for (let b = 0; b < 4; b++) {
+          const bx = 48 + (b % 2) * ((W - 116) / 2 + 20);
+          const by = 136 + Math.floor(b / 2) * 195;
+          ctx.fillStyle = cardBg;
+          drawRoundedRect(ctx, bx, by, (W - 116) / 2, 175, 20);
+          ctx.fill();
+          ctx.fillStyle = accent;
+          drawRoundedRect(ctx, bx + 22, by + 24, 110, 14, 7);
+          ctx.fill();
+          ctx.fillStyle = textCol;
+          ctx.font = 'bold 22px system-ui, sans-serif';
+          ctx.fillText(['Speed Graph', 'Active Tasks', 'Torrent Swarm', 'Scheduler'][b], bx + 22, by + 84);
+        }
+      } else if (layoutIdx === 1) {
+        // Classic Table List
+        ctx.fillStyle = cardBg;
+        drawRoundedRect(ctx, 48, 136, W - 96, 380, 12);
+        ctx.fill();
+        for (let r = 0; r < 5; r++) {
+          ctx.fillStyle = r % 2 === 0 ? (isLight ? '#f1f5f9' : '#1e293b') : cardBg;
+          ctx.fillRect(58, 154 + r * 68, W - 116, 62);
+          ctx.fillStyle = textCol;
+          ctx.font = '20px monospace';
+          ctx.fillText(`0${r + 1}  Archive_Pack_v${r + 1}.zip        92.4 MB/s`, 78, 193 + r * 68);
+        }
+      } else {
+        // Petal Soft Cards
+        for (let p = 0; p < 3; p++) {
+          const py = 140 + p * 130;
+          ctx.fillStyle = cardBg;
+          drawRoundedRect(ctx, 72, py, W - 144, 108, 36);
+          ctx.fill();
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.fillStyle = textCol;
+          ctx.font = 'bold 23px system-ui, sans-serif';
+          ctx.fillText(`✿ Media_Clip_0${p + 1}.mp4 — Completed`, 112, py + 62);
+        }
+      }
+    } else {
+      // Browser Extension Popup (Standalone!)
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, 180, 44, W - 360, H - 88, 24);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.fillStyle = '#22d3ee';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText('Download Craft Extension', 220, 104);
+      ctx.fillStyle = '#10b981';
+      ctx.font = 'bold 18px system-ui, sans-serif';
+      ctx.fillText('● Standalone Mode (Works without Desktop App)', 220, 140);
+
+      const videos = [
+        { title: 'Tutorial_Master_4K.mp4', size: '1.24 GB' },
+        { title: 'Live_Stream_1080p.m3u8', size: 'STREAM' },
+        { title: 'Podcast_Audio.m4a', size: '48.2 MB' },
+      ];
+      videos.forEach((v, idx) => {
+        const vy = 180 + idx * 108;
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, 214, vy, W - 428, 88, 16);
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 20px system-ui, sans-serif';
+        ctx.fillText(v.title, 238, vy + 38);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '17px monospace';
+        ctx.fillText(v.size, 238, vy + 68);
+
+        ctx.fillStyle = '#22d3ee';
+        drawRoundedRect(ctx, W - 356, vy + 22, 114, 44, 12);
+        ctx.fill();
+        ctx.fillStyle = '#042f2e';
+        ctx.font = 'bold 17px system-ui, sans-serif';
+        ctx.fillText('GET', W - 318, vy + 51);
+      });
+    }
+    return;
+  }
+
+  // Scene 5: 50 - 60s (GitHub Search Typing & Final Logo)
+  ctx.fillStyle = '#060a14';
+  ctx.fillRect(0, 0, W, H);
+
+  const query = 'hungry-detective/downloadcraft';
+  const typedLen = Math.floor(
+    interpolate(sec, [50.4, 54.4], [0, query.length], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    })
+  );
+  const shownText = query.slice(0, typedLen);
+
+  // Search box
+  ctx.fillStyle = '#0f172a';
+  drawRoundedRect(ctx, 74, 160, W - 148, 92, 46);
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  const cursor = Math.floor(frame / (fps * 0.35)) % 2 === 0 ? '|' : '';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 31px monospace';
+  ctx.fillText(`🔍  ${shownText}${cursor}`, 118, 216);
+
+  if (typedLen >= query.length) {
+    ctx.fillStyle = '#111827';
+    drawRoundedRect(ctx, 110, 294, W - 220, 178, 22);
+    ctx.fill();
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = '#22d3ee';
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText('★ hungry-detective / downloadcraft', 148, 356);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '22px system-ui, sans-serif';
+    ctx.fillText('Zero Ads • No Subscriptions • 100% Open Source (MIT)', 148, 412);
+  }
+}
+
+type Scene3DProps = {
+  frame: number;
+  fps: number;
+  width: number;
+  height: number;
+};
+
+const Scene3D: React.FC<Scene3DProps> = ({ frame, fps, width, height }) => {
+  const sec = frame / fps;
+
+  // Reusable procedural CanvasTexture for the hero 3D monitor screen
+  const screenCanvasObj = useMemo(() => {
+    if (typeof document === 'undefined') {
+      return null;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 576;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    return { canvas, texture };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      screenCanvasObj?.texture.dispose();
+    };
+  }, [screenCanvasObj]);
+
+  if (screenCanvasObj) {
+    paintScreenTexture(screenCanvasObj.canvas, sec, fps, frame);
+    screenCanvasObj.texture.needsUpdate = true;
+  }
+
+  // Deterministic InstancedMesh data packet particles
+  const packetMeshRef = useRef<THREE.InstancedMesh>(null);
+  const packetCount = 44;
+  const dummyObj = useMemo(() => new THREE.Object3D(), []);
+
+  useEffect(() => {
+    const mesh = packetMeshRef.current;
+    if (!mesh) return;
+    for (let i = 0; i < packetCount; i++) {
+      const seedA = (i * 137.5) % 360;
+      const radius = 2.6 + ((i * 29) % 10) * 0.25;
+      const speed = 0.55 + ((i * 17) % 10) * 0.11;
+      const yLoop = (((sec * speed + i * 0.37) % 10) - 5) * 1.1;
+      const angle = (seedA * Math.PI) / 180 + sec * 0.25;
+      dummyObj.position.set(
+        Math.cos(angle) * radius,
+        yLoop,
+        Math.sin(angle) * radius - 2.2
+      );
+      dummyObj.rotation.set(sec * 0.9 + i, sec * 0.6 + i, 0);
+      const scale = 0.045 + ((i * 13) % 7) * 0.01;
+      dummyObj.scale.setScalar(scale);
+      dummyObj.updateMatrix();
+      mesh.setMatrixAt(i, dummyObj.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [sec, dummyObj]);
+
+  // Smooth camera choreography per scene
+  const camZ =
+    sec < 3.2
+      ? interpolate(sec, [0, 3.0], [5.8, 4.9], { extrapolateRight: 'clamp' })
+      : sec < 7
+        ? interpolate(sec, [3.2, 4.4], [5.6, 5.2], { extrapolateRight: 'clamp' })
+        : sec < 11.5
+          ? 5.35
+          : sec < 20
+            ? interpolate(sec, [11.5, 13.0], [5.35, 5.9], { extrapolateRight: 'clamp' })
+            : sec < 38
+              ? 5.45
+              : sec < 50
+                ? 5.7
+                : 5.5;
+
+  const camX =
+    sec >= 11.5 && sec < 20
+      ? Math.sin((sec - 11.5) * 0.45) * 0.55
+      : sec >= 38 && sec < 50
+        ? Math.sin((sec - 38) * 0.5) * 0.35
+        : Math.sin(sec * 0.35) * 0.14;
+
+  const impactShake =
+    sec >= 2.4 && sec <= 3.1
+      ? Math.sin(frame * 2.4) * 0.08 * (1 - (sec - 2.4) / 0.7)
+      : 0;
+
+  // Monitor tilt & animation
+  const monitorTiltY =
+    sec < 7
+      ? interpolate(sec, [3.0, 3.9], [0.06, -0.05], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : sec >= 20 && sec < 38
+        ? Math.sin((sec - 20) * 0.85) * 0.12
+        : Math.sin(sec * 0.4) * 0.08;
+
+  const monitorScale =
+    sec >= 55.2
+      ? interpolate(sec, [55.2, 56.2], [1, 0.001], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : 1;
+
+  // Dynamic background color
+  const bgHex =
+    sec < 3.4
+      ? '#120914'
+      : sec < 20
+        ? '#050a14'
+        : sec < 38
+          ? '#070b18'
+          : sec < 50
+            ? sec > 38 && Math.floor((sec - 38) / 1.25) % 2 === 1 && sec < 45.5
+              ? '#17253b'
+              : '#070d1c'
+            : '#040812';
+
+  // Red X slam spring (Scene 1)
+  const showRedX = sec >= 2.35 && sec < 3.65;
+  const redXSpring = spring({
+    frame: Math.max(0, frame - Math.round(2.35 * fps)),
+    fps,
+    config: { damping: 10, stiffness: 180 },
+  });
+
+  // 32 Connection Bars visibility (Scene 2: 11.5 - 20s)
+  const show32Bars = sec >= 11.5 && sec < 20;
+  const barsAppear = interpolate(sec, [11.5, 12.2], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
+  // Scene 3 3D Magnet prop (26 - 32s)
+  const showMagnet = sec >= 26 && sec < 32;
+
+  // Scene 4 3D Theme Cards (38 - 45.5s)
+  const showThemeCards = sec >= 38 && sec < 45.5;
+
+  // Scene 5 Grand Finale 3D Logo (55 - 60s)
+  const showFinaleLogo = sec >= 55;
+  const finaleSpring = spring({
+    frame: Math.max(0, frame - Math.round(55.0 * fps)),
+    fps,
+    config: { damping: 12, stiffness: 130 },
+  });
+
+  const accentColor =
+    sec < 3.4 ? '#ef4444' : sec >= 26 && sec < 32 ? '#f97316' : '#22d3ee';
+
+  return (
+    <ThreeCanvas
+      width={width}
+      height={height}
+      shadows
+      dpr={[1, 2]}
+      camera={{ position: [camX + impactShake, 0.25 + impactShake, camZ], fov: 44 }}
+    >
+      <color attach="background" args={[bgHex]} />
+      <fog attach="fog" args={[bgHex, 6.5, 17]} />
+
+      {/* Studio 3-Point Lighting */}
+      <hemisphereLight args={['#bae6fd', '#0f172a', 0.85]} />
+      <directionalLight position={[4, 6, 5]} intensity={1.85} color="#fff7ed" castShadow />
+      <pointLight position={[-3.5, 2.2, 3.2]} intensity={3.2} color={accentColor} distance={14} />
+      <pointLight position={[3.2, -1.5, 2.5]} intensity={2.2} color="#6366f1" distance={12} />
+
+      {/* Cyber Grid Floor */}
+      <group position={[0, -2.15, 0]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[26, 26]} />
+          <meshStandardMaterial color="#060b16" roughness={0.55} metalness={0.65} />
+        </mesh>
+        <gridHelper args={[24, 28, '#1e3a5f', '#0f172a']} position={[0, 0.01, 0]} />
+      </group>
+
+      {/* Instanced Floating Data Packets */}
+      <instancedMesh
+        ref={packetMeshRef}
+        args={[undefined, undefined, packetCount]}
+        frustumCulled={false}
+      >
+        <octahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial
+          color={accentColor}
+          emissive={accentColor}
+          emissiveIntensity={0.85}
+          roughness={0.25}
+          metalness={0.7}
+        />
+      </instancedMesh>
+
+      {/* Composite 3D Hero Monitor / Display Rig */}
+      {monitorScale > 0.01 && (
+        <group
+          position={[0, 0.3, 0]}
+          rotation={[0.04, monitorTiltY, 0]}
+          scale={[monitorScale, monitorScale, monitorScale]}
+        >
+          {/* Outer Aluminum Chassis */}
+          <mesh position={[0, 0, -0.09]} castShadow>
+            <boxGeometry args={[3.44, 2.02, 0.14]} />
+            <meshStandardMaterial color="#1e293b" metalness={0.82} roughness={0.22} />
+          </mesh>
+          {/* Glowing Bezel Rim */}
+          <mesh position={[0, 0, -0.015]}>
+            <boxGeometry args={[3.34, 1.92, 0.04]} />
+            <meshStandardMaterial
+              color={accentColor}
+              emissive={accentColor}
+              emissiveIntensity={0.45}
+              metalness={0.5}
+              roughness={0.3}
+            />
+          </mesh>
+          {/* Active CanvasTexture Screen */}
+          {screenCanvasObj && (
+            <mesh position={[0, 0, 0.015]}>
+              <planeGeometry args={[3.22, 1.81]} />
+              <meshBasicMaterial map={screenCanvasObj.texture} toneMapped={false} />
+            </mesh>
+          )}
+          {/* Monitor Neck */}
+          <mesh position={[0, -1.32, -0.14]} castShadow>
+            <boxGeometry args={[0.32, 0.72, 0.12]} />
+            <meshStandardMaterial color="#334155" metalness={0.85} roughness={0.25} />
+          </mesh>
+          {/* Monitor Stand Base */}
+          <mesh position={[0, -1.68, -0.05]} castShadow>
+            <boxGeometry args={[1.28, 0.08, 0.76]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.75} roughness={0.35} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Scene 1: 3D Red Cross Slam */}
+      {showRedX && (
+        <group
+          position={[0, 0.3, 0.45]}
+          scale={[redXSpring, redXSpring, redXSpring]}
+          rotation={[0, 0, 0.05]}
+        >
+          <mesh rotation={[0, 0, Math.PI / 4]}>
+            <boxGeometry args={[2.1, 0.26, 0.22]} />
+            <meshStandardMaterial
+              color="#ef4444"
+              emissive="#dc2626"
+              emissiveIntensity={1.2}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh rotation={[0, 0, -Math.PI / 4]}>
+            <boxGeometry args={[2.1, 0.26, 0.22]} />
+            <meshStandardMaterial
+              color="#ef4444"
+              emissive="#dc2626"
+              emissiveIntensity={1.2}
+              roughness={0.2}
+            />
+          </mesh>
+        </group>
+      )}
+
+      {/* Scene 2: 32 Floating 3D Connection Bars + Rust Gear Ring */}
+      {show32Bars && (
+        <group position={[0, -1.05, 0.65]} scale={[barsAppear, barsAppear, barsAppear]}>
+          {Array.from({ length: 32 }).map((_, idx) => {
+            const x = ((idx - 15.5) / 15.5) * 1.55;
+            const segPhase = ((idx * 19) % 10) / 10;
+            const h = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(sec * 5.2 + segPhase * 6.28));
+            const color = idx % 2 === 0 ? '#22d3ee' : '#f97316';
+            return (
+              <mesh key={idx} position={[x, h / 2, 0]} castShadow>
+                <boxGeometry args={[0.065, h, 0.14]} />
+                <meshStandardMaterial
+                  color={color}
+                  emissive={color}
+                  emissiveIntensity={0.65}
+                  roughness={0.2}
+                  metalness={0.6}
+                />
+              </mesh>
+            );
+          })}
+        </group>
+      )}
+
+      {/* Scene 3 (Cut 2): 3D Metallic Magnet for Torrent / Magnet Links */}
+      {showMagnet && (
+        <group
+          position={[0, -1.05, 0.85]}
+          rotation={[0.25, sec * 2.1, Math.sin(sec * 3) * 0.15]}
+          scale={[0.68, 0.68, 0.68]}
+        >
+          {/* Curved U-Magnet body */}
+          <mesh rotation={[0, 0, Math.PI]}>
+            <torusGeometry args={[0.55, 0.16, 16, 32, Math.PI]} />
+            <meshStandardMaterial color="#ef4444" metalness={0.65} roughness={0.25} />
+          </mesh>
+          {/* Left pole tip */}
+          <mesh position={[-0.55, 0.28, 0]}>
+            <cylinderGeometry args={[0.16, 0.16, 0.55, 20]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.15} />
+          </mesh>
+          {/* Right pole tip */}
+          <mesh position={[0.55, 0.28, 0]}>
+            <cylinderGeometry args={[0.16, 0.16, 0.55, 20]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.15} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Scene 4: 3 Floating Theme Cards (Craft / Classic / Petal) */}
+      {showThemeCards && (
+        <group position={[0, -1.02, 0.75]}>
+          {[
+            { labelColor: '#06b6d4', x: -1.05 },
+            { labelColor: '#3b82f6', x: 0 },
+            { labelColor: '#ec4899', x: 1.05 },
+          ].map((card, i) => {
+            const active = Math.floor(((sec - 38) / 2.5) % 3) === i;
+            const yBob = active ? 0.22 : 0;
+            return (
+              <group
+                key={i}
+                position={[card.x, yBob, active ? 0.35 : -0.15]}
+                rotation={[0, (i - 1) * -0.25, 0]}
+              >
+                <mesh>
+                  <boxGeometry args={[0.78, 0.48, 0.06]} />
+                  <meshStandardMaterial
+                    color={active ? card.labelColor : '#1e293b'}
+                    emissive={active ? card.labelColor : '#000000'}
+                    emissiveIntensity={active ? 0.55 : 0}
+                    metalness={0.6}
+                    roughness={0.25}
+                  />
+                </mesh>
+              </group>
+            );
+          })}
+        </group>
+      )}
+
+      {/* Scene 5 Finale: Composite 3D Download Craft Logo */}
+      {showFinaleLogo && (
+        <group
+          position={[0, 0.35, 0.6]}
+          scale={[finaleSpring, finaleSpring, finaleSpring]}
+        >
+          {/* Rotating Outer Orbit Ring */}
+          <mesh rotation={[sec * 1.1, sec * 1.6, 0]}>
+            <torusGeometry args={[1.38, 0.055, 18, 64]} />
+            <meshStandardMaterial
+              color="#22d3ee"
+              emissive="#06b6d4"
+              emissiveIntensity={0.9}
+              metalness={0.88}
+              roughness={0.15}
+            />
+          </mesh>
+          {/* Second Tilted Orbit Ring */}
+          <mesh rotation={[-sec * 0.9, sec * 1.2, Math.PI / 3]}>
+            <torusGeometry args={[1.15, 0.04, 16, 64]} />
+            <meshStandardMaterial
+              color="#818cf8"
+              emissive="#6366f1"
+              emissiveIntensity={0.85}
+              metalness={0.85}
+              roughness={0.18}
+            />
+          </mesh>
+          {/* Core Download Prism Arrow */}
+          <group rotation={[0, sec * 1.4, 0]}>
+            <mesh position={[0, 0.34, 0]}>
+              <boxGeometry args={[0.38, 0.68, 0.38]} />
+              <meshStandardMaterial
+                color="#38bdf8"
+                emissive="#0284c7"
+                emissiveIntensity={0.65}
+                metalness={0.8}
+                roughness={0.2}
+              />
+            </mesh>
+            <mesh position={[0, -0.28, 0]} rotation={[Math.PI, Math.PI / 4, 0]}>
+              <coneGeometry args={[0.66, 0.72, 4]} />
+              <meshStandardMaterial
+                color="#22d3ee"
+                emissive="#06b6d4"
+                emissiveIntensity={0.85}
+                metalness={0.85}
+                roughness={0.15}
+              />
+            </mesh>
+          </group>
+        </group>
+      )}
+    </ThreeCanvas>
+  );
+};
+
+export const VideoComposition: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { fps, width, height, durationInFrames } = useVideoConfig();
+  const sec = frame / fps;
+
+  const beatAudioUri = useMemo(() => createTechBeatDataUri(), []);
+
+  const currentScene = useMemo(() => {
+    return (
+      SCENES.find((s) => sec >= s.startSec && sec < s.endSec) ?? SCENES[SCENES.length - 1]
+    );
+  }, [sec]);
+
+  const sceneLocalSec = Math.max(0, sec - currentScene.startSec);
+  const sceneDurationSec = currentScene.endSec - currentScene.startSec;
+
+  const headlineSpring = spring({
+    frame: Math.max(0, Math.round(sceneLocalSec * fps)),
+    fps,
+    config: { damping: 14, stiffness: 150 },
+  });
+
+  const headlineOpacity = interpolate(
+    sceneLocalSec,
+    [0, 0.35, Math.max(0.4, sceneDurationSec - 0.35), sceneDurationSec],
+    [0, 1, 1, 0.85],
+    { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+  );
+
+  // Word-by-word voiceover highlight synced across each scene
+  const voWords = useMemo(() => currentScene.voiceover.split(' '), [currentScene.voiceover]);
+  const voProgress = interpolate(
+    sceneLocalSec,
+    [0.15, Math.max(0.5, sceneDurationSec - 0.45)],
+    [0, voWords.length],
+    { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+  );
+
+  // Progress bar across 60s
+  const totalProgress = Math.min(1, frame / Math.max(1, durationInFrames - 1));
+
+  // Transition accent color
+  const accentHex = interpolateColors(
+    sec,
+    [0, 3.5, 10, 26, 38, 50, 60],
+    ['#ef4444', '#22d3ee', '#f97316', '#f97316', '#a855f7', '#10b981', '#22d3ee']
+  );
+
+  // Top Pill Tag for Scene 3 quick cut indicator
+  const cutBadge =
+    sec >= 20 && sec < 26
+      ? 'কাট ১/৩ • YouTube + ১,০০০+ সাইট'
+      : sec >= 26 && sec < 32
+        ? 'কাট ২/৩ • ম্যাগনেট ও .torrent'
+        : sec >= 32 && sec < 38
+          ? 'কাট ৩/৩ • লাইভ HLS / DASH স্ট্রিম'
+          : currentScene.subBadge;
+
+  return (
+    <AbsoluteFill
+      style={{
+        backgroundColor: '#050914',
+        fontFamily: FONT_STACK,
+        overflow: 'hidden',
+      }}
+    >
+      {/* Procedural Background Tech Beat at 20% volume */}
+      {beatAudioUri ? <Audio src={beatAudioUri} volume={0.2} loop /> : null}
+
+      {/* Fullscreen Three.js 3D Viewport */}
+      <AbsoluteFill>
+        <Scene3D frame={frame} fps={fps} width={width} height={height} />
+      </AbsoluteFill>
+
+      {/* Subtle Vignette & Top/Bottom Readability Scrims */}
+      <AbsoluteFill
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(4,8,18,0.88) 0%, rgba(4,8,18,0.18) 28%, rgba(4,8,18,0.15) 66%, rgba(4,8,18,0.94) 100%)',
+          pointerEvents: 'none',
+        }}
+      />
+
+      {/* Top Progress Bar */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 26,
+          left: 44,
+          right: 44,
+          height: 6,
+          borderRadius: 999,
+          backgroundColor: 'rgba(255,255,255,0.14)',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            width: `${totalProgress * 100}%`,
+            height: '100%',
+            background: `linear-gradient(90deg, ${accentHex}, #38bdf8)`,
+            borderRadius: 999,
+          }}
+        />
+      </div>
+
+      {/* Top Brand & On-Screen Bengali Headline */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 62,
+          left: 44,
+          right: 44,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          opacity: headlineOpacity,
+          transform: `translateY(${(1 - headlineSpring) * -28}px) scale(${0.92 + headlineSpring * 0.08})`,
+        }}
+      >
+        {/* Top Tag Pill */}
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 24px',
+            borderRadius: 999,
+            backgroundColor: 'rgba(15, 23, 42, 0.85)',
+            border: `2px solid ${accentHex}`,
+            color: '#f8fafc',
+            fontSize: 26,
+            fontWeight: 700,
+            letterSpacing: '0.01em',
+            marginBottom: 22,
+            boxShadow: `0 8px 28px rgba(0, 0, 0, 0.45)`,
+          }}
+        >
+          <span
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: '50%',
+              backgroundColor: accentHex,
+              display: 'inline-block',
+            }}
+          />
+          <span>{cutBadge}</span>
+        </div>
+
+        {/* Main On-Screen Headline */}
+        <div
+          style={{
+            fontSize: 56,
+            lineHeight: 1.24,
+            fontWeight: 800,
+            color: '#ffffff',
+            textShadow: '0 6px 28px rgba(0, 0, 0, 0.85)',
+            padding: '18px 28px',
+            borderRadius: 24,
+            backgroundColor: 'rgba(6, 11, 24, 0.62)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            maxWidth: '100%',
+          }}
+        >
+          {currentScene.headline}
+        </div>
+      </div>
+
+      {/* Scene 5 Final CTA Card (55 - 60s) */}
+      {sec >= 54.6 && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 390,
+            left: 56,
+            right: 56,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 14,
+            opacity: interpolate(sec, [54.6, 55.3], [0, 1], {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+            }),
+            transform: `translateY(${interpolate(sec, [54.6, 55.4], [30, 0], {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+              easing: Easing.out(Easing.cubic),
+            })}px)`,
+          }}
+        >
+          <div
+            style={{
+              fontFamily: MONO_STACK,
+              fontSize: 34,
+              fontWeight: 800,
+              color: '#042f2e',
+              backgroundColor: '#22d3ee',
+              padding: '18px 34px',
+              borderRadius: 20,
+              boxShadow: '0 12px 36px rgba(34, 211, 238, 0.4)',
+            }}
+          >
+            hungry-detective/downloadcraft
+          </div>
+          <div
+            style={{
+              fontSize: 28,
+              fontWeight: 700,
+              color: '#a7f3d0',
+              letterSpacing: '0.02em',
+            }}
+          >
+            ১০০% ফ্রি • বিজ্ঞাপনমুক্ত • সেভ করে রাখুন!
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Voiceover Script & Active Karaoke Caption Box */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 72,
+          left: 42,
+          right: 42,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingLeft: 8,
+            paddingRight: 8,
+          }}
+        >
+          <span
+            style={{
+              fontSize: 22,
+              fontWeight: 700,
+              color: '#94a3b8',
+              letterSpacing: '0.03em',
+            }}
+          >
+            Download Craft • 60s Reel
+          </span>
+          <span
+            style={{
+              fontFamily: MONO_STACK,
+              fontSize: 22,
+              fontWeight: 700,
+              color: accentHex,
+            }}
+          >
+            {sec.toFixed(1)}s / 60.0s
+          </span>
+        </div>
+
+        <div
+          style={{
+            backgroundColor: 'rgba(6, 10, 22, 0.88)',
+            border: `2px solid ${accentHex}`,
+            borderRadius: 26,
+            padding: '24px 28px',
+            boxShadow: '0 18px 48px rgba(0, 0, 0, 0.65)',
+          }}
+        >
+          <div
+            style={{
+              fontSize: 34,
+              lineHeight: 1.48,
+              fontWeight: 700,
+              color: '#ffffff',
+              textAlign: 'center',
+            }}
+          >
+            {voWords.map((word, idx) => {
+              const spoken = idx <= voProgress;
+              const isCurrent = Math.floor(voProgress) === idx;
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    color: isCurrent ? accentHex : spoken ? '#ffffff' : 'rgba(255,255,255,0.42)',
+                    marginRight: 9,
+                    display: 'inline-block',
+                  }}
+                >
+                  {word}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+export default VideoComposition;
